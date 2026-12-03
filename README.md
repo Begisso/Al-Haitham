@@ -11,13 +11,18 @@ Named after Ibn al-Haytham (Alhazen, c. 965–1040), author of the *Book of Opti
 
 **Viewer (PDF, DjVu, XPS, EPUB, CBZ, FB2, MOBI, images)**
 - Fast rendering in background worker processes, tiled for large pages, with an image cache.
-- Continuous and two-page layouts; fit width or page; rotate; night mode.
-- Thumbnails, outline, annotation list, search results and form fields in the sidebar.
+- Continuous and two-page layouts; fit width or page; rotate; night mode; a magnifier (loupe).
+- Back and forward through the places you jumped to (Alt+Left / Alt+Right or the mouse side buttons).
+- Thumbnails, outline, annotation list, search results, form fields and attachments in the sidebar.
 - Full-text search with highlighted hits, F3 / Shift+F3 to step through them.
 
 **PDF editor**
-- Annotate: highlight, underline, strike-out, squiggly, notes, pen, lines and arrows, rectangles, ellipses, text boxes, stamps from images, signatures.
+- Annotate: highlight, underline, strike-out, squiggly, notes, text boxes, callouts, pen, lines and arrows, rectangles, ellipses, polygons, polylines, clouds, stamps (standard, custom text or a picture), file attachments, signatures.
+- Measure distances, perimeters and areas in mm, cm, m, inches, feet or points, with a drawing scale such as 1:100.
 - Edit the page's own text in place, white-out, and true redaction.
+- **Text recognition (OCR)**: scanned pages and pictures get an invisible, searchable text layer, so they can be searched, selected, copied and translated. *Edit text* also works on words inside scans and pictures: it recognises the paragraph, covers it with the background colour and typesets your new text in a matching size and colour. OCR runs offline with the engine built into Windows 10 and 11, in every OCR language installed in Windows (several at once, chosen line by line).
+- Page design: headers and footers with page numbers, dates, file name and Bates numbers; text or picture watermarks; crop pages.
+- Document: password security (AES-256; open password and/or printing, copying and editing restrictions), file attachments, flatten comments and form fields, document properties, links to pages or web addresses.
 - Move, restyle and delete annotations; fill and edit form fields; edit bookmarks.
 - Pages: reorder by drag and drop, rotate, delete, duplicate, insert blank pages or other files, extract, split, compress.
 - Undo and redo for every edit. Saves incrementally when possible.
@@ -56,8 +61,11 @@ Download `Al-Haitham.exe` from the [Releases](../../releases) page and run it. T
 | Find, next / previous hit | Ctrl+F, F3 / Shift+F3 |
 | Translator panel | Ctrl+Shift+T |
 | Full screen | F11 |
-| PDF tools: select, hand, zoom area, select area, pen, eraser, edit text | V, H, Z, A, P, E, T |
+| PDF tools: select, hand, zoom area, select area, loupe, pen, eraser, edit text | V, H, Z, A, L, P, E, T |
 | Highlight, note | Ctrl+Shift+H, Ctrl+Shift+N |
+| Back, forward | Alt+Left, Alt+Right |
+| Polygon tools: finish, remove last point, cancel | Double-click or Enter, Backspace, Esc |
+| Loupe magnification | Shift+wheel |
 
 ## Build from source
 
@@ -91,6 +99,7 @@ vendor/djvulibre/       DjVuLibre runtime (Windows DLLs)
 - Older binary formats (`.doc`, `.xls`, `.vsd`) cannot be opened; save them as `.docx`, `.xlsx` or `.vsdx` first.
 - Spreadsheet freeze panes are kept when saving but are not shown frozen in the editor.
 - VSDX import covers shapes, text, connectors, images and multiple pages; advanced Visio features (layers, data graphics, themes) are not edited.
+- Text recognition needs Windows 10 or 11 with at least one OCR language installed (Settings → Time & language → Language & region → a language's options → "Optical character recognition"). Text replaced in a scan covers the old words with the background colour; the original picture stays underneath.
 
 ## License
 
@@ -99,4 +108,4 @@ Al-Haitham is free software: you can redistribute it and/or modify it under the 
 
 ## Third-party software
 
-Al-Haitham is built on [Qt for Python](https://www.qt.io/qt-for-python) (LGPL-3.0), [PyMuPDF](https://pymupdf.io) / MuPDF (AGPL-3.0, or a commercial licence from Artifex), [DjVuLibre](https://djvu.sourceforge.net) (GPL-2.0), [python-docx](https://github.com/python-openxml/python-docx) (MIT), [openpyxl](https://openpyxl.readthedocs.io) (MIT), the [Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python) (MIT) and [truststore](https://github.com/sethmlarson/truststore) (MIT). Their licences are compatible with Al-Haitham's AGPL-3.0; anyone redistributing builds must keep to them too.
+Al-Haitham is built on [Qt for Python](https://www.qt.io/qt-for-python) (LGPL-3.0), [PyMuPDF](https://pymupdf.io) / MuPDF (AGPL-3.0, or a commercial licence from Artifex), [DjVuLibre](https://djvu.sourceforge.net) (GPL-2.0), [python-docx](https://github.com/python-openxml/python-docx) (MIT), [openpyxl](https://openpyxl.readthedocs.io) (MIT), the [Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python) (MIT), [truststore](https://github.com/sethmlarson/truststore) (MIT) and [PyWinRT](https://github.com/pywinrt/pywinrt) (MIT, for the Windows OCR engine). Their licences are compatible with Al-Haitham's AGPL-3.0; anyone redistributing builds must keep to them too.

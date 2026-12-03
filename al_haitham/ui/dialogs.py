@@ -216,8 +216,10 @@ class SettingsDialog(QDialog):
 class TextInputDialog(QDialog):
     """Multi-line text with font size and colour (for text boxes, notes, added text)."""
 
+    FAMILIES = [("sans-serif", "Sans serif"), ("serif", "Serif"), ("monospace", "Monospace")]
+
     def __init__(self, title: str, text: str = "", size: float = 12.0, color: str = "#000000",
-                 show_style: bool = True, parent=None, bold: bool = False):
+                 show_style: bool = True, parent=None, bold: bool = False, family: str | None = None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setMinimumWidth(420)
@@ -232,8 +234,18 @@ class TextInputDialog(QDialog):
         self.color = ColorButton(color)
         self.bold = QCheckBox("Bold")
         self.bold.setChecked(bold)
+        self.family_box = None
+        if family is not None:
+            self.family_box = QComboBox()
+            for code, name in self.FAMILIES:
+                self.family_box.addItem(name, code)
+            self.family_box.setCurrentIndex(max(0, self.family_box.findData(family)))
         if show_style:
             row = QHBoxLayout()
+            if self.family_box is not None:
+                row.addWidget(QLabel("Font"))
+                row.addWidget(self.family_box)
+                row.addSpacing(12)
             row.addWidget(QLabel("Size"))
             row.addWidget(self.size)
             row.addSpacing(12)
@@ -251,6 +263,9 @@ class TextInputDialog(QDialog):
 
     def values(self):
         return self.edit.toPlainText(), self.size.value(), self.color.color().name(), self.bold.isChecked()
+
+    def family(self, default: str = "sans-serif") -> str:
+        return self.family_box.currentData() if self.family_box is not None else default
 
 
 class SignaturePad(QWidget):

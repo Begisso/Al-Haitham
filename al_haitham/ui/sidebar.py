@@ -1,4 +1,4 @@
-"""Document sidebar: thumbnails, outline, annotations, search results and form fields."""
+"""Document sidebar: thumbnails, outline, annotations, search results, form fields and attachments."""
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
@@ -317,6 +317,85 @@ class FormPanel(QTreeWidget):
         self.resizeColumnToContents(0)
 
 
+class AttachmentPanel(QWidget):
+    """Files embedded in the PDF: add, open, save and delete."""
+    addRequested = Signal()
+    openRequested = Signal(object)
+    saveRequested = Signal(object)
+    deleteRequested = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        head = QHBoxLayout()
+        head.setContentsMargins(8, 6, 6, 2)
+        self.caption = QLabel("ATTACHMENTS")
+        self.caption.setObjectName("sectionTitle")
+        head.addWidget(self.caption)
+        head.addStretch(1)
+        self.buttons = []
+        for name, tip, sig in (("plus", "Attach a file", None), ("open", "Open", self.openRequested),
+                               ("save", "Save as…", self.saveRequested), ("trash", "Delete", self.deleteRequested)):
+            b = QToolButton()
+            b.setIcon(icons.icon(name))
+            b.setProperty("iconName", name)
+            b.setToolTip(tip)
+            if sig is None:
+                b.clicked.connect(self.addRequested.emit)
+            else:
+                b.clicked.connect(lambda _=False, s=sig: self._emit(s))
+            head.addWidget(b)
+            self.buttons.append(b)
+        lay.addLayout(head)
+        self.list = QListWidget()
+        self.list.setWordWrap(True)
+        self.list.itemDoubleClicked.connect(lambda it: self.openRequested.emit(it.data(ROLE_PAGE)))
+        self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._menu)
+        lay.addWidget(self.list)
+        self.empty = QLabel("No files are attached.\nUse + to attach one.")
+        self.empty.setObjectName("muted")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.empty)
+
+    def set_editable(self, editable: bool) -> None:
+        self.buttons[0].setEnabled(editable)
+        self.buttons[3].setEnabled(editable)
+
+    def _emit(self, sig):
+        it = self.list.currentItem()
+        if it is not None:
+            sig.emit(it.data(ROLE_PAGE))
+
+    def _menu(self, pos):
+        it = self.list.itemAt(pos)
+        m = QMenu(self)
+        if it is not None:
+            data = it.data(ROLE_PAGE)
+            m.addAction(icons.icon("open"), "Open", lambda: self.openRequested.emit(data))
+            m.addAction(icons.icon("save"), "Save as…", lambda: self.saveRequested.emit(data))
+            if self.buttons[3].isEnabled():
+                m.addAction(icons.icon("trash"), "Delete", lambda: self.deleteRequested.emit(data))
+            m.addSeparator()
+        if self.buttons[0].isEnabled():
+            m.addAction(icons.icon("plus"), "Attach a file…", self.addRequested.emit)
+        if not m.isEmpty():
+            m.exec(self.list.viewport().mapToGlobal(pos))
+
+    def set_items(self, items: list[tuple[str, str, object]]) -> None:
+        """items: (title, tooltip, data)"""
+        self.list.clear()
+        for text, tip, data in items:
+            it = QListWidgetItem(icons.icon("attach"), text)
+            it.setToolTip(tip)
+            it.setData(ROLE_PAGE, data)
+            self.list.addItem(it)
+        self.caption.setText(f"ATTACHMENTS ({len(items)})")
+        self.empty.setVisible(not items)
+        self.list.setVisible(bool(items))
+
+
 class Sidebar(QTabWidget):
     def __init__(self, service: RenderService, parent=None):
         super().__init__(parent)
@@ -329,6 +408,7 @@ class Sidebar(QTabWidget):
         self.annots = ListPanel("ANNOTATIONS", deletable=True)
         self.results = ListPanel("SEARCH RESULTS")
         self.forms = FormPanel()
+        self.attachments = AttachmentPanel()
         self.addTab(self.thumbs, icons.icon("thumbs"), "")
         self.setTabToolTip(0, "Pages")
         self.addTab(self.outline, icons.icon("bookmark"), "")
@@ -339,4 +419,6 @@ class Sidebar(QTabWidget):
         self.setTabToolTip(3, "Search results")
         self.addTab(self.forms, icons.icon("form"), "")
         self.setTabToolTip(4, "Form fields")
+        self.addTab(self.attachments, icons.icon("attach"), "")
+        self.setTabToolTip(5, "Attachments")
         self.setMinimumWidth(170)

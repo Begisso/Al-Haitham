@@ -4,7 +4,7 @@ import sys as _sys
 
 APP_NAME = "Al-Haitham"
 APP_ID = "AlHaitham"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 ORG = "Al-Haitham"
 COPYRIGHT = "Copyright (C) 2026 Begisso"
 SOURCE_URL = "https://github.com/Begisso/Al-Haitham"

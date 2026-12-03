@@ -620,12 +620,12 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, f"About {APP_NAME}", f"""
 <h3>{APP_NAME} {VERSION}</h3>
 <p>Portable PDF and DjVu viewer and editor with Word, Excel and Visio tools, conversion to
-DOCX, XLSX and VSDX, and an online AI translator.</p>
+DOCX, XLSX and VSDX, offline text recognition (OCR) and an online AI translator.</p>
 <p>Named after Ibn al-Haytham (Alhazen, c. 965–1040), author of the <i>Book of Optics</i>.</p>
 <p>{COPYRIGHT}<br>Free software under the
 <a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License v3.0</a>.
 It comes with ABSOLUTELY NO WARRANTY.<br>Source code: <a href="{SOURCE_URL}">{SOURCE_URL}</a></p>
-<p style="color:gray">Built with Qt (LGPL), PyMuPDF / MuPDF (AGPL), DjVuLibre (GPL), python-docx and openpyxl (MIT).</p>
+<p style="color:gray">Built with Qt (LGPL), PyMuPDF / MuPDF (AGPL), DjVuLibre (GPL), python-docx, openpyxl and PyWinRT (MIT).</p>
 <p style="color:gray">Settings: {settings.store().fileName()}</p>""")
 
     # ------------------------------------------------------- drag and drop

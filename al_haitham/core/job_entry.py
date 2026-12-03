@@ -7,7 +7,7 @@ import traceback
 
 
 def _task(name: str):
-    from . import convert, pdf_translate
+    from . import convert, ocr, pdf_translate
     table = {
         "pdf_to_docx": convert.pdf_to_docx,
         "pdf_to_xlsx": convert.pdf_to_xlsx,
@@ -20,6 +20,7 @@ def _task(name: str):
         "merge_pdfs": convert.merge_pdfs,
         "split_pdf": convert.split_pdf,
         "compress_pdf": convert.compress_pdf,
+        "ocr_pdf": ocr.ocr_pdf,
         "translate_pdf": pdf_translate.translate_pdf,
         "translate_text_document": pdf_translate.translate_text_document,
     }

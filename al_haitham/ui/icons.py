@@ -143,6 +143,22 @@ _P = {
     "keyboard": '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
     "refresh": '<path d="M21 12a9 9 0 0 1-15.5 6.3L3 16M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M3 21v-5h5"/>',
     "wifi-off": '<path d="M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5.2-2.8M19 13a10 10 0 0 0-2.3-1.7M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5a15 15 0 0 1 11.3 3.8M12 20h.01"/>',
+    "navback": '<circle cx="12" cy="12" r="9"/><path d="M12.5 8l-4 4 4 4M8.5 12h7"/>',
+    "navfwd": '<circle cx="12" cy="12" r="9"/><path d="M11.5 8l4 4-4 4M15.5 12h-7"/>',
+    "loupe": '<circle cx="10" cy="10" r="7"/><path d="M21 21l-6-6"/><path d="M7 10a3 3 0 0 1 3-3"/>',
+    "polygon": '<path d="M4 9l8-6 8 5-3 12H7z"/><circle cx="4" cy="9" r="1" fill="currentColor"/><circle cx="12" cy="3" r="1" fill="currentColor"/><circle cx="20" cy="8" r="1" fill="currentColor"/>',
+    "polyline": '<path d="M3 19l5-9 5 6 4-11 4 6"/>',
+    "callout": '<rect x="9" y="3" width="12" height="9" rx="1.5"/><path d="M9 9L3 20M3 20l.5-3.5M3 20l3.2-1.6M12 6.5h6M12 9h4"/>',
+    "stamp": '<path d="M9.5 13V9a2.5 2.5 0 1 1 5 0v4"/><path d="M4 13h16v4H4zM6 21h12"/>',
+    "ruler": '<path d="M3 17L17 3l4 4L7 21z"/><path d="M7.5 12.5l2 2M10.5 9.5l2 2M13.5 6.5l2 2"/>',
+    "perimeter": '<path d="M3 17l4-9 7 3 7-6"/><circle cx="3" cy="17" r="1.3"/><circle cx="7" cy="8" r="1.3"/><circle cx="14" cy="11" r="1.3"/><circle cx="21" cy="5" r="1.3"/><path d="M3 21h18" stroke-dasharray="2 2"/>',
+    "measurearea": '<path d="M4 18l3-12 10 2 3 10z" fill="currentColor" fill-opacity=".25"/><path d="M9 14h6M12 11v6" stroke-opacity=".7"/>',
+    "crop": '<path d="M6 2v16h16"/><path d="M2 6h16v16"/>',
+    "watermark": '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M7.5 17.5l9-7" stroke-dasharray="2.5 2"/>',
+    "headerfooter": '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M7.5 6h9M7.5 18h9"/><path d="M7.5 10.5h9M7.5 13.5h6" stroke-opacity=".45"/>',
+    "ocr": '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 16.5l4-9 4 9M9.6 13h4.8"/>',
+    "flatten": '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5" stroke-opacity=".5"/>',
+    "shield": '<path d="M12 3l8 3v6c0 4.8-3.4 8-8 9-4.6-1-8-4.2-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 }
 
 _cache: dict = {}

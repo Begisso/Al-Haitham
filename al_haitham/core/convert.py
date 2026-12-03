@@ -802,7 +802,7 @@ def djvu_to_pdf(src, out_path, dpi=200, pages=None, progress=_noop, quality=80):
     dj = DjvuDocument(src)
     plist = pages or list(range(dj.page_count))
     out = fitz.open()
-    font = fitz.Font("cjk")
+    from .ocr import write_text_layer
     toc = []
     for n, p in enumerate(plist):
         progress(n, len(plist), f"Page {p + 1}")
@@ -815,17 +815,7 @@ def djvu_to_pdf(src, out_path, dpi=200, pages=None, progress=_noop, quality=80):
         page.insert_image(page.rect, stream=pix.tobytes("jpeg", jpg_quality=quality))
         words = dj.words(p)
         if words:
-            tw = fitz.TextWriter(page.rect)
-            for x0, y0, x1, y1, text, *_ in words:
-                size = max(1.0, (y1 - y0) * 0.85)
-                try:
-                    length = font.text_length(text, fontsize=size)
-                    if length > 0 and (x1 - x0) > 0:
-                        size = max(1.0, min(size, size * (x1 - x0) / length))
-                    tw.append((x0, y1 - (y1 - y0) * 0.18), text, font=font, fontsize=size)
-                except Exception:
-                    continue
-            tw.write_text(page, render_mode=3)
+            write_text_layer(page, words, rotated=False)
     try:
         for level, title, page in dj.outline():
             if 1 <= page <= len(plist):

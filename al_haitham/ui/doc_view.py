@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QKeySequence, QPainter, QPainterPath,
+from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QImage, QKeySequence, QPainter, QPainterPath,
                            QPen)
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication
 
@@ -22,9 +22,13 @@ PX_PER_PT = 96.0 / 72.0
 ZOOM_MIN, ZOOM_MAX = 0.1, 16.0
 
 DRAG_TOOLS = {"rect", "ellipse", "line", "arrow", "textbox", "image", "whiteout", "redact", "signature",
-              "zoomrect", "area"}
-CLICK_TOOLS = {"note", "text", "edittext", "eraser"}
+              "zoomrect", "area", "callout", "distance", "crop", "link", "stamp", "cloudrect"}
+TWO_POINT_TOOLS = {"line", "arrow", "callout", "distance"}
+CLICK_TOOLS = {"note", "text", "edittext", "eraser", "attach"}
 MARKUP_TOOLS = {"highlight", "underline", "strike", "squiggly"}
+POLY_TOOLS = {"polygon", "polyline", "cloud", "perimeter", "areameasure"}   # click per vertex, double-click ends
+CLOSED_POLY = {"polygon", "cloud", "areameasure"}
+HISTORY_MAX = 100
 
 
 class PageCanvas(QAbstractScrollArea):
@@ -40,6 +44,8 @@ class PageCanvas(QAbstractScrollArea):
     annotActivated = Signal(int, int)           # double click: page, xref
     contextMenu = Signal(object, object)        # global pos, (page, x, y) or None
     linkActivated = Signal(object)              # link dict
+    polyDrawn = Signal(str, int, object)        # tool, page, [(x, y), ...]
+    historyChanged = Signal(bool, bool)         # can go back, can go forward
 
     def __init__(self, service: RenderService, parent=None):
         super().__init__(parent)
@@ -80,6 +86,21 @@ class PageCanvas(QAbstractScrollArea):
         self._pan_origin = None
         self._annot_drag = None
         self._space_pan = False
+        self._poly = None               # (page, [(x, y), ...]) while drawing a polygon
+        self._hover = None              # last mouse position in the viewport
+        self.measure_label = None       # (tool, page, [(x, y), ...]) -> str, live measurement text
+        # magnifier
+        self.loupe_provider = None      # (page, scale, rotation, clip) -> QImage
+        self.loupe_mag = 3.0
+        self._loupe_img = None
+        self._loupe_at = None
+        self._loupe_timer = QTimer(self)
+        self._loupe_timer.setSingleShot(True)
+        self._loupe_timer.setInterval(12)
+        self._loupe_timer.timeout.connect(self._render_loupe)
+        # back / forward
+        self._back: list = []
+        self._fwd: list = []
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -99,9 +120,14 @@ class PageCanvas(QAbstractScrollArea):
         self._sel_range = None
         self._sel_page = -1
         self.selected_annot = None
+        self._poly = None
+        if not keep_position:
+            self._back.clear()
+            self._fwd.clear()
+            self.historyChanged.emit(False, False)
         self.relayout()
         if src:
-            self.go_to_page(min(page, max(0, src.page_count - 1)), frac)
+            self._go(min(page, max(0, src.page_count - 1)), frac)
         self.viewport().update()
 
     def refresh(self, keep_position: bool = True) -> None:
@@ -111,7 +137,10 @@ class PageCanvas(QAbstractScrollArea):
         page, frac = self._current, self._page_fraction()
         self.relayout()
         if keep_position:
-            self.go_to_page(min(page, self.src.page_count - 1), frac)
+            self._go(min(page, self.src.page_count - 1), frac)
+        self._back = [h for h in self._back if h[0] < self.src.page_count]
+        self._fwd = [h for h in self._fwd if h[0] < self.src.page_count]
+        self._loupe_img = None
         self.viewport().update()
 
     # ----------------------------------------------------------------- layout
@@ -284,7 +313,42 @@ class PageCanvas(QAbstractScrollArea):
         r = self._rects[self._current]
         return (self.verticalScrollBar().value() - r.top()) / max(1.0, r.height())
 
-    def go_to_page(self, i: int, frac: float = 0.0, y_pt: float | None = None) -> None:
+    def go_to_page(self, i: int, frac: float = 0.0, y_pt: float | None = None, record: bool = True) -> None:
+        """Jump to a page. Jumps of more than one page (and jumps to a spot) are kept in the
+        back / forward history."""
+        if not self._rects:
+            return
+        i = max(0, min(i, len(self._rects) - 1))
+        if record and (y_pt is not None or abs(i - self._current) > 1):
+            here = (self._current, self._page_fraction())
+            if not self._back or self._back[-1] != here:
+                self._back.append(here)
+                del self._back[:-HISTORY_MAX]
+            self._fwd.clear()
+            self.historyChanged.emit(True, False)
+        self._go(i, frac, y_pt)
+
+    def can_go_back(self) -> bool:
+        return bool(self._back)
+
+    def can_go_forward(self) -> bool:
+        return bool(self._fwd)
+
+    def go_back(self) -> None:
+        self._step_history(self._back, self._fwd)
+
+    def go_forward(self) -> None:
+        self._step_history(self._fwd, self._back)
+
+    def _step_history(self, src: list, dst: list) -> None:
+        if not src or not self._rects:
+            return
+        page, frac = src.pop()
+        dst.append((self._current, self._page_fraction()))
+        self._go(min(page, len(self._rects) - 1), frac)
+        self.historyChanged.emit(bool(self._back), bool(self._fwd))
+
+    def _go(self, i: int, frac: float = 0.0, y_pt: float | None = None) -> None:
         if not self._rects:
             return
         i = max(0, min(i, len(self._rects) - 1))
@@ -483,14 +547,155 @@ class PageCanvas(QAbstractScrollArea):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(vr)
 
+    def _label(self, p: QPainter, at: QPointF, text: str) -> None:
+        """A small tag with measurement text next to the pointer."""
+        if not text:
+            return
+        fm = p.fontMetrics()
+        w, h = fm.horizontalAdvance(text) + 12, fm.height() + 6
+        r = QRectF(at.x() + 14, at.y() + 10, w, h)
+        vp = QRectF(self.viewport().rect())
+        if r.right() > vp.right():
+            r.moveRight(at.x() - 10)
+        if r.bottom() > vp.bottom():
+            r.moveBottom(at.y() - 10)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(20, 24, 30, 225))
+        p.drawRoundedRect(r, 4, 4)
+        p.setPen(QColor("white"))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _measure_text(self, tool: str, page: int, pts) -> str:
+        if self.measure_label is None:
+            return ""
+        try:
+            return self.measure_label(tool, page, pts) or ""
+        except Exception:
+            return ""
+
+    def _point_on_page(self, i: int, pos: QPointF) -> tuple[float, float]:
+        r = self.view_rect(i)
+        dx = (min(max(pos.x(), r.left()), r.right()) - r.left()) / self.k
+        dy = (min(max(pos.y(), r.top()), r.bottom()) - r.top()) / self.k
+        return self._from_display(i, dx, dy)
+
+    def _paint_poly(self, p: QPainter) -> None:
+        c = theme.colors()
+        page, pts = self._poly
+        if page >= len(self._rects):
+            return
+        view = [self.page_to_view(page, x, y) for x, y in pts]
+        hover = None
+        if self._hover is not None:
+            hover = self.page_to_view(page, *self._point_on_page(page, self._hover))
+        path = QPainterPath(view[0])
+        for v in view[1:]:
+            path.lineTo(v)
+        if hover is not None:
+            path.lineTo(hover)
+        closed = self.tool in CLOSED_POLY
+        if closed and len(view) + (hover is not None) >= 3:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(19, 223, 168, 28))
+            p.drawPath(path)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(c["accent"]), 1.6))
+        p.drawPath(path)
+        if closed and hover is not None and len(view) >= 2:
+            p.setPen(QPen(QColor(c["accent"]), 1.0, Qt.PenStyle.DashLine))
+            p.drawLine(hover, view[0])
+        p.setPen(QPen(QColor(c["accent"]), 1.2))
+        p.setBrush(QColor("white"))
+        for v in view:
+            p.drawEllipse(v, 3.0, 3.0)
+        if hover is not None and self.tool in ("perimeter", "areameasure"):
+            cur = list(pts) + [self._point_on_page(page, self._hover)]
+            self._label(p, hover, self._measure_text(self.tool, page, cur))
+
+    def _paint_loupe(self, p: QPainter) -> None:
+        if self._loupe_at is None:
+            return
+        pos = self._loupe_at
+        w, h = 340.0, 210.0
+        r = QRectF(pos.x() - w / 2, pos.y() - h / 2, w, h)
+        p.save()
+        path = QPainterPath()
+        path.addRoundedRect(r, 10, 10)
+        p.setClipPath(path)
+        p.fillRect(r, QColor(theme.colors()["canvas"]))
+        if self._loupe_img is not None:
+            p.drawImage(r, self._loupe_img[1])
+            if self.night:
+                p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Difference)
+                p.fillRect(r, QColor("white"))
+                p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+        p.setClipping(False)
+        p.setPen(QPen(QColor(theme.colors()["accent"]), 2.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(r, 10, 10)
+        p.setPen(QPen(QColor(theme.colors()["accent"]), 1.0))
+        p.drawLine(QPointF(pos.x() - 6, pos.y()), QPointF(pos.x() + 6, pos.y()))
+        p.drawLine(QPointF(pos.x(), pos.y() - 6), QPointF(pos.x(), pos.y() + 6))
+        tag = f"{self.loupe_mag:g}×"
+        p.setPen(QColor(theme.colors()["accent"]))
+        p.drawText(r.adjusted(8, 4, -8, -4), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom, tag)
+        p.restore()
+
+    def _render_loupe(self) -> None:
+        pos = self._loupe_at
+        if pos is None or self.loupe_provider is None or not self._rects:
+            return
+        hit = self.view_to_page(pos, clamp=True)
+        if not hit:
+            return
+        i = hit[0]
+        dpr = self.devicePixelRatioF()
+        r = self.view_rect(i)
+        scale = self.k * self.loupe_mag * dpr
+        dx, dy = (pos.x() - r.left()) / self.k, (pos.y() - r.top()) / self.k
+        w, h = 340.0 * dpr, 210.0 * dpr
+        cx, cy = dx * scale, dy * scale
+        clip = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+        try:
+            img = self.loupe_provider(i, scale, self.rotation, clip)
+        except Exception:
+            img = None
+        if img is None:
+            return
+        # the clip may have been cut at the page edge: place the image where it belongs
+        full = QImage(int(w), int(h), QImage.Format.Format_RGB32)
+        full.fill(QColor(theme.colors()["canvas"]))
+        page_w, page_h = r.width() / self.k * scale, r.height() / self.k * scale
+        ox = max(0.0, -clip[0])
+        oy = max(0.0, -clip[1])
+        qp = QPainter(full)
+        qp.fillRect(QRectF(-clip[0], -clip[1], page_w, page_h), QColor("white"))
+        qp.drawImage(QPointF(ox, oy), img)
+        qp.end()
+        full.setDevicePixelRatio(dpr)
+        self._loupe_img = (pos, full)
+        self.viewport().update()
+
     def _paint_tool_preview(self, p: QPainter) -> None:
         c = theme.colors()
+        if self._poly is not None:
+            self._paint_poly(p)
+        if self.tool == "loupe":
+            self._paint_loupe(p)
         if self._drag_rect is not None:
             a, b = self._drag_rect
             pen = QPen(QColor(c["accent"]), 1.5, Qt.PenStyle.DashLine)
             p.setPen(pen)
-            if self.tool in ("line", "arrow"):
+            if self.tool in TWO_POINT_TOOLS:
                 p.drawLine(a, b)
+                if self.tool == "callout":
+                    p.setBrush(QColor(19, 223, 168, 30))
+                    p.drawRect(QRectF(b.x(), b.y() - 20 * self.k, 150 * self.k, 40 * self.k))
+                elif self.tool == "distance":
+                    ha = self.view_to_page(a, clamp=True)
+                    if ha:
+                        pb = self._point_on_page(ha[0], b)
+                        self._label(p, b, self._measure_text("distance", ha[0], [(ha[1], ha[2]), pb]))
             else:
                 p.setBrush(QColor(19, 223, 168, 30))
                 if self.tool == "ellipse":
@@ -596,6 +801,10 @@ class PageCanvas(QAbstractScrollArea):
         self.tool = tool
         self._drag_rect = None
         self._ink = []
+        self._poly = None
+        self._loupe_at = None
+        self._loupe_img = None
+        self.viewport().update()
         if tool not in ("select",) and tool not in MARKUP_TOOLS:
             self.clear_selection()
         self._update_cursor()
@@ -641,6 +850,12 @@ class PageCanvas(QAbstractScrollArea):
     def mousePressEvent(self, e):
         self.setFocus()
         pos = e.position()
+        if e.button() == Qt.MouseButton.BackButton:
+            self.go_back()
+            return
+        if e.button() == Qt.MouseButton.ForwardButton:
+            self.go_forward()
+            return
         if e.button() == Qt.MouseButton.MiddleButton or (e.button() == Qt.MouseButton.LeftButton and
                                                          (self.tool == "hand" or self._space_pan)):
             self._pan_origin = (pos, self.horizontalScrollBar().value(), self.verticalScrollBar().value())
@@ -676,6 +891,14 @@ class PageCanvas(QAbstractScrollArea):
                     self._sel_range = None
                     self.viewport().update()
             return
+        if self.tool in POLY_TOOLS:
+            if self._poly is None:
+                if hit:
+                    self._poly = (hit[0], [(hit[1], hit[2])])
+            else:
+                self._poly[1].append(self._point_on_page(self._poly[0], pos))
+            self.viewport().update()
+            return
         if self.tool in DRAG_TOOLS and hit:
             self._drag_rect = (pos, pos)
         elif self.tool == "ink" and hit:
@@ -683,6 +906,13 @@ class PageCanvas(QAbstractScrollArea):
 
     def mouseMoveEvent(self, e):
         pos = e.position()
+        self._hover = pos
+        if self._poly is not None:
+            self.viewport().update()
+        if self.tool == "loupe" and not self._pan_origin:
+            self._loupe_at = pos
+            self.viewport().update()
+            self._loupe_timer.start()
         if self._pan_origin:
             p0, hx, vy = self._pan_origin
             d = pos - p0
@@ -743,6 +973,8 @@ class PageCanvas(QAbstractScrollArea):
             return super().mouseReleaseEvent(e)
         press = self._press
         self._press = None
+        if self.tool in POLY_TOOLS:
+            return
         if press and len(press) == 3:  # link click
             if (pos - press[0]).manhattanLength() < 5:
                 self.linkActivated.emit(press[2])
@@ -793,9 +1025,14 @@ class PageCanvas(QAbstractScrollArea):
             if self.tool == "zoomrect":
                 self._zoom_to_rect(QRectF(a, b).normalized())
                 return
-            if self.tool in ("line", "arrow"):
-                if not small:
-                    self.shapeDrawn.emit(self.tool, page, ((ha[1], ha[2]), (hb[1], hb[2])))
+            if self.tool in TWO_POINT_TOOLS:
+                if small:
+                    if self.tool == "callout":   # a click: put the box up and to the right
+                        self.shapeDrawn.emit("callout", page, ((ha[1], ha[2]), (ha[1] + 40, max(0.0, ha[2] - 50))))
+                    return
+                self.shapeDrawn.emit(self.tool, page, ((ha[1], ha[2]), self._point_on_page(page, b)))
+                return
+            if small and self.tool in ("crop", "link", "cloudrect"):
                 return
             x0, x1 = sorted((ha[1], hb[1]))
             y0, y1 = sorted((ha[2], hb[2]))
@@ -818,6 +1055,9 @@ class PageCanvas(QAbstractScrollArea):
             self.clicked.emit(self.tool, hit[0], hit[1], hit[2])
 
     def mouseDoubleClickEvent(self, e):
+        if self.tool in POLY_TOOLS and self._poly is not None and e.button() == Qt.MouseButton.LeftButton:
+            self.finish_poly()
+            return
         hit = self.view_to_page(e.position())
         if not hit:
             return
@@ -833,6 +1073,27 @@ class PageCanvas(QAbstractScrollArea):
                 self._sel_range = (n, n)
                 self.selectionChanged.emit(self.selected_text())
                 self.viewport().update()
+
+    def finish_poly(self) -> None:
+        if self._poly is None:
+            return
+        page, pts = self._poly
+        self._poly = None
+        clean = []
+        for pt in pts:
+            if not clean or abs(pt[0] - clean[-1][0]) + abs(pt[1] - clean[-1][1]) > 0.8:
+                clean.append(pt)
+        need = 3 if self.tool in CLOSED_POLY else 2
+        self.viewport().update()
+        if len(clean) >= need:
+            self.polyDrawn.emit(self.tool, page, clean)
+
+    def leaveEvent(self, e):
+        self._hover = None
+        if self._loupe_at is not None:
+            self._loupe_at = None
+            self.viewport().update()
+        super().leaveEvent(e)
 
     def _zoom_to_rect(self, vr: QRectF) -> None:
         if vr.width() < 8 or vr.height() < 8:
@@ -852,6 +1113,14 @@ class PageCanvas(QAbstractScrollArea):
         self.contextMenu.emit(e.globalPos(), hit)
 
     def wheelEvent(self, e):
+        if self.tool == "loupe" and e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            steps = (e.angleDelta().y() or e.angleDelta().x()) / 120.0
+            if steps:
+                self.loupe_mag = max(1.5, min(8.0, round(self.loupe_mag * (1.25 ** steps) * 4) / 4))
+                self._loupe_at = e.position()
+                self._render_loupe()
+            e.accept()
+            return
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             steps = e.angleDelta().y() / 120.0
             if steps:
@@ -874,6 +1143,21 @@ class PageCanvas(QAbstractScrollArea):
         key = e.key()
         mods = e.modifiers()
         vs = self.verticalScrollBar()
+        if self._poly is not None:
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.finish_poly()
+                return
+            if key == Qt.Key.Key_Backspace:
+                if len(self._poly[1]) > 1:
+                    self._poly[1].pop()
+                else:
+                    self._poly = None
+                self.viewport().update()
+                return
+            if key == Qt.Key.Key_Escape:
+                self._poly = None
+                self.viewport().update()
+                return
         if e.matches(QKeySequence.StandardKey.Copy):
             self.copy_selection()
             return

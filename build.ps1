@@ -2,7 +2,9 @@
 #   .\build.ps1            build with the current Python
 #   .\build.ps1 -Clean     also wipe PyInstaller's cache first
 param([switch]$Clean)
-$ErrorActionPreference = "Stop"
+# "Continue": PyInstaller logs to stderr, which "Stop" would turn into a failure when output is redirected;
+# every step checks $LASTEXITCODE instead.
+$ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
 
 python -m pip install --disable-pip-version-check -q -r requirements.txt pyinstaller

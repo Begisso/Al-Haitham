@@ -31,18 +31,23 @@ from .base_tab import BaseTab
 from .dialogs import (AnnotPropsDialog, ColorButton, ConvertDialog, SignatureDialog,
                       TextInputDialog, engine_config, parse_ranges, save_file_dialog)
 from .doc_view import MARKUP_TOOLS, PageCanvas
+from .pdf_tools import PdfToolsMixin
 from .ribbon import Ribbon, make_action
 from .sidebar import Sidebar
 
 MARKUP_TYPES = {"Highlight", "Underline", "StrikeOut", "Squiggly"}
 VERTEX_TYPES = {"Line", "Ink", "PolyLine", "Polygon"}
-ONE_SHOT_TOOLS = {"note", "text", "textbox", "image", "signature", "redact", "area"}
+ONE_SHOT_TOOLS = {"note", "text", "textbox", "image", "signature", "redact", "area", "callout", "stamp", "attach",
+                  "link", "crop"}
+VIEW_TOOLS = {"select", "hand", "zoomrect", "area", "loupe"}
 UNDO_LIMIT_BYTES = 400 * 1024 * 1024
 SYNC_LIMIT_BYTES = 150 * 1024 * 1024
 
 TOOL_COLORS = {"highlight": "#ffd400", "underline": "#1e88e5", "strike": "#e5484d", "squiggly": "#43a047",
                "ink": "#e5484d", "rect": "#e5484d", "ellipse": "#e5484d", "line": "#e5484d", "arrow": "#e5484d",
-               "textbox": "#000000", "note": "#ffb300", "text": "#000000"}
+               "textbox": "#000000", "note": "#ffb300", "text": "#000000", "polygon": "#e5484d",
+               "polyline": "#e5484d", "cloud": "#e5484d", "cloudrect": "#e5484d", "callout": "#000000",
+               "distance": "#1e6fd9", "perimeter": "#1e6fd9", "areameasure": "#1e6fd9", "attach": "#1e6fd9"}
 
 TOOL_HINTS = {
     "select": "Select text. Drag an annotation to move it, double-click it to edit.",
@@ -52,11 +57,23 @@ TOOL_HINTS = {
     "note": "Click where the note should go.", "text": "Click where the new text should start.",
     "textbox": "Drag a box (or click) for the text box.", "ink": "Draw with the mouse.",
     "rect": "Drag to draw a rectangle.", "ellipse": "Drag to draw an ellipse.", "line": "Drag to draw a line.",
-    "arrow": "Drag to draw an arrow.", "edittext": "Click a paragraph to edit its text.",
+    "arrow": "Drag to draw an arrow.",
+    "edittext": "Click a paragraph to edit its text, also text inside scans and pictures.",
     "eraser": "Click an annotation to delete it.", "image": "Drag the area for the picture.",
     "signature": "Drag the area for your signature.", "whiteout": "Drag over content to cover it with white.",
     "redact": "Drag over content to remove it permanently.",
     "area": "Drag to select an area to copy as an image or text.",
+    "loupe": "Move over the page to magnify it. Shift+wheel changes the magnification.",
+    "polygon": "Click each corner; double-click or Enter to finish, Backspace removes the last corner.",
+    "polyline": "Click each point; double-click or Enter to finish, Backspace removes the last point.",
+    "cloud": "Click each corner of the cloud; double-click or Enter to finish.",
+    "cloudrect": "Drag to draw a cloud rectangle.",
+    "callout": "Drag from the spot you point at to where the text box should go.",
+    "stamp": "Click or drag to place the stamp.", "attach": "Click where the file attachment should go.",
+    "link": "Drag the area that should become a link.", "crop": "Drag the part of the page to keep.",
+    "distance": "Drag to measure a distance.",
+    "perimeter": "Click points along the path; double-click or Enter to finish.",
+    "areameasure": "Click the corners of the area; double-click or Enter to finish.",
 }
 
 
@@ -102,13 +119,14 @@ def font_family(fontname: str) -> str:
 
 
 def insert_text_box(page, rect, text: str, size: float, color: str, bold: bool = False,
-                    family: str = "sans-serif", shrink: bool = True):
-    """Typeset text (any script) into rect on the page's content."""
+                    family: str = "sans-serif", shrink: bool = True, rotate: int = 0, line_height: float = 1.15):
+    """Typeset text (any script) into rect (unrotated page space) on the page's content.
+    rotate = the page's /Rotate keeps the text upright as the page is shown."""
     rtl = is_rtl(text)
-    css = (f"* {{font-family: {family}; font-size: {size:.1f}pt; color: {color}; line-height: 1.15;"
+    css = (f"* {{font-family: {family}; font-size: {size:.1f}pt; color: {color}; line-height: {line_height:.3f};"
            f"{' font-weight: bold;' if bold else ''}{' direction: rtl; text-align: right;' if rtl else ''}}}")
     body = html.escape(text).replace("\n", "<br>")
-    return page.insert_htmlbox(rect, body, css=css, scale_low=0 if shrink else 1)
+    return page.insert_htmlbox(rect, body, css=css, scale_low=0 if shrink else 1, rotate=rotate)
 
 
 class FindBar(QFrame):
@@ -174,7 +192,7 @@ class FindBar(QFrame):
         super().keyPressEvent(e)
 
 
-class DocTab(BaseTab):
+class DocTab(PdfToolsMixin, BaseTab):
     pdfDerived = Signal(str, str)   # temp pdf path, suggested name: open as an untitled document
 
     file_filter = "PDF document (*.pdf)"
@@ -243,6 +261,13 @@ class DocTab(BaseTab):
         self._annots_dirty = True
         self._forms_dirty = True
         self._area = None   # (page, rect) of the last area selection
+        self._rcache: dict = {}      # page -> (page id, (rotation matrix, derotation matrix) | None)
+        self._ocr_cache: dict = {}   # page -> (page id, OCR lines)
+        self._attach_dirty = True
+        self._security = None        # pending password change, applied on save
+        self._stamp = ("std", 0)
+        self._stamp_name = "Approved"
+        self._hinted: set = set()
         self.author = settings.get("annot/author", "") or getpass.getuser()
         self._fill = None
         self._width = float(settings.get("annot/width", 1.5) or 1.5)
@@ -324,6 +349,10 @@ class DocTab(BaseTab):
         c.annotActivated.connect(self._on_annot_activated)
         c.contextMenu.connect(self._on_context_menu)
         c.linkActivated.connect(self._on_link)
+        c.polyDrawn.connect(self._on_poly)
+        c.historyChanged.connect(self._history_changed)
+        c.measure_label = self._measure_label
+        c.loupe_provider = self._loupe_image
 
         sb = self.sidebar
         sb.thumbs.pageActivated.connect(lambda p: self.canvas.go_to_page(p))
@@ -336,6 +365,10 @@ class DocTab(BaseTab):
         sb.annots.deleteRequested.connect(lambda d: d and self._delete_annot(*d))
         sb.results.activated.connect(lambda d: d and self._go_hit(*d))
         sb.forms.fieldActivated.connect(self._edit_field)
+        sb.attachments.addRequested.connect(self._attach_add)
+        sb.attachments.openRequested.connect(self._attach_open)
+        sb.attachments.saveRequested.connect(self._attach_save)
+        sb.attachments.deleteRequested.connect(self._attach_delete)
         sb.currentChanged.connect(lambda _i: self._list_timer.start())
 
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
@@ -363,6 +396,13 @@ class DocTab(BaseTab):
             return b
         h.addWidget(tb("sidebar", "Show or hide the sidebar", self.toggle_sidebar))
         h.addStretch(1)
+        self.b_back = tb("navback", "Back to the previous view (Alt+Left)", lambda: self.canvas.go_back())
+        self.b_fwd = tb("navfwd", "Forward (Alt+Right)", lambda: self.canvas.go_forward())
+        self.b_back.setEnabled(False)
+        self.b_fwd.setEnabled(False)
+        h.addWidget(self.b_back)
+        h.addWidget(self.b_fwd)
+        h.addSpacing(10)
         h.addWidget(tb("first", "First page", lambda: self.canvas.go_to_page(0)))
         h.addWidget(tb("prev", "Previous page", lambda: self.canvas.go_to_page(self.canvas.current_page - 1)))
         self.page_spin = QSpinBox()
@@ -422,7 +462,17 @@ class DocTab(BaseTab):
         g.big(self._tool_action("Hand", "hand", "hand", "H"))
         g.small(self._tool_action("Zoom area", "zoomin", "zoomrect", "Z"))
         g.small(self._tool_action("Select area", "rect", "area", "A"))
+        g.small(self._tool_action("Loupe", "loupe", "loupe", "L"))
         g.small(self._act("Copy", "copy", self.copy))
+        g = home.group("Go")
+        self.a_back = self._act("Back", "navback", lambda: self.canvas.go_back(), "Alt+Left",
+                                tip="Back to the previous view")
+        self.a_fwd = self._act("Forward", "navfwd", lambda: self.canvas.go_forward(), "Alt+Right",
+                               tip="Forward to the next view")
+        self.a_back.setEnabled(False)
+        self.a_fwd.setEnabled(False)
+        g.big(self.a_back)
+        g.big(self.a_fwd)
         g = home.group("View")
         g.small(self._act("Fit width", "fitwidth", lambda: self.canvas.set_fit("width")))
         g.small(self._act("Fit page", "fitpage", lambda: self.canvas.set_fit("page")))
@@ -438,7 +488,7 @@ class DocTab(BaseTab):
         g.small(self._act("Find", "search", self.show_find))
         g = home.group("Document")
         g.big(self._act("Print", "print", self.print_document))
-        g.small(self._act("Properties", "info", self.show_properties))
+        g.small(self._act("Properties", "info", self.edit_properties))
         g.small(self._act("Open folder", "open", self._open_folder))
 
         if self.kind == "pdf":
@@ -491,13 +541,27 @@ class DocTab(BaseTab):
         g = an.group("Comment")
         g.big(self._tool_action("Note", "note", "note", "Ctrl+Shift+N"))
         g.big(self._tool_action("Text box", "textbox", "textbox"))
+        g.small(self._tool_action("Callout", "callout", "callout"))
+        stamp_action = self._tool_action("Stamp", "stamp", "stamp")
+        g.small(stamp_action, menu=self._stamp_menu())
+        g.small(self._tool_action("Attach file", "attach", "attach"))
         g = an.group("Draw")
         g.big(self._tool_action("Pen", "pen", "ink", "P"))
         g.small(self._tool_action("Rectangle", "rect", "rect"))
         g.small(self._tool_action("Ellipse", "ellipse", "ellipse"))
         g.small(self._tool_action("Line", "line", "line"))
         g.small(self._tool_action("Arrow", "arrow", "arrow"))
+        g.small(self._tool_action("Polygon", "polygon", "polygon"))
+        g.small(self._tool_action("Polyline", "polyline", "polyline"))
+        g.small(self._tool_action("Cloud", "cloud", "cloud"))
+        g.small(self._tool_action("Cloud box", "cloudrect", "cloudrect"))
         g.small(self._tool_action("Eraser", "eraser", "eraser", "E"))
+        g = an.group("Measure")
+        g.small(self._tool_action("Distance", "ruler", "distance"))
+        g.small(self._tool_action("Perimeter", "perimeter", "perimeter"))
+        g.small(self._tool_action("Area", "measurearea", "areameasure"))
+        g.column()
+        g.small(self._act("Scale…", "settings", self.measure_settings, tip="Units and drawing scale for measuring"))
         g = an.group("Style")
         self.color_btn = ColorButton(TOOL_COLORS["highlight"])
         self.color_btn.setToolTip("Colour of the current tool")
@@ -526,8 +590,11 @@ class DocTab(BaseTab):
         g = ed.group("Text")
         g.big(self._tool_action("Edit text", "edittext", "edittext", "T"))
         g.big(self._tool_action("Add text", "text", "text"))
+        g.big(self._act("Recognize text", "ocr", self.ocr_document,
+                        tip="OCR: find the text in scanned pages and pictures so it can be searched, copied and edited"))
         g = ed.group("Insert")
         g.big(self._tool_action("Picture", "image", "image"))
+        g.small(self._tool_action("Link", "link", "link"))
         sig_menu = QMenu(self)
         sig_menu.addAction(icons.icon("pen"), "Draw a new signature…", self._new_signature)
         sig_menu.addAction(icons.icon("trash"), "Forget the saved signature", lambda: settings.set("signature/png", ""))
@@ -556,15 +623,35 @@ class DocTab(BaseTab):
         g.small(self._act("Insert file…", "open", lambda: self._page_action("insertfile", self._target_pages())))
         g.small(self._act("Extract…", "extract", lambda: self._page_action("extract", self._target_pages())))
         g.small(self._act("Move down", "down", lambda: self._move_pages(1)))
+        g = pg.group("Page design")
+        g.big(self._act("Header && footer", "headerfooter", self.header_footer,
+                        tip="Add headers and footers: page numbers, dates, Bates numbers"))
+        g.big(self._act("Watermark", "watermark", self.watermark, tip="Add a text or picture watermark"))
+        g.small(self._tool_action("Crop", "crop", "crop"))
+        g.small(self._act("Crop margins…", "crop", self.crop_pages, tip="Crop pages by margins"))
+        g.small(self._act("Remove crop", "fitpage", self.remove_crop, tip="Show the whole page again"))
         g = pg.group("Bookmarks")
         g.big(self._act("Add bookmark", "bookmark", self._add_bookmark))
         lbl = QLabel("Select pages in the\nPages panel, or drag\nthumbnails to reorder.")
         lbl.setObjectName("muted")
         g.widget(lbl, small=False)
 
+        dc = r.page("Document")
+        g = dc.group("Protect")
+        g.big(self._act("Password security", "shield", self.security,
+                        tip="Require a password to open the file, or restrict printing, copying and editing"))
+        g = dc.group("Content")
+        g.big(self._act("Flatten", "flatten", self.flatten,
+                        tip="Make comments and form fields part of the page so they cannot be changed"))
+        g.big(self._act("Attachments", "attach", self.show_attachments, tip="Files embedded in this PDF"))
+        g.big(self._act("Properties", "info", self.edit_properties, tip="Title, author, subject and keywords"))
+        g = dc.group("Scans")
+        g.big(self._act("Recognize text", "ocr", self.ocr_document,
+                        tip="OCR: find the text in scanned pages and pictures so it can be searched, copied and edited"))
+
     # ------------------------------------------------------------- toolbar state
     def set_tool(self, tool: str) -> None:
-        if tool not in ("select", "hand", "zoomrect", "area") and not self.editable:
+        if tool not in VIEW_TOOLS and not self.editable:
             tool = "select"
         a = self._tool_actions.get(tool)
         if a and not a.isChecked():
@@ -619,6 +706,19 @@ class DocTab(BaseTab):
     def _on_page_changed(self, page: int):
         self._update_page_label()
         self.sidebar.thumbs.set_current(page)
+        self._scan_hint(page)
+
+    def _scan_hint(self, page: int) -> None:
+        """Point out OCR once for a page that is a picture without any text."""
+        if self.kind != "pdf" or page in self._hinted:
+            return
+        self._hinted.add(page)
+        try:
+            if not self._words(page) and self.doc[page].get_images():
+                self.statusMessage.emit("This page is a picture without text. Edit → Recognize text (OCR) makes it "
+                                        "searchable, and Edit text changes the words in it.")
+        except Exception:
+            pass
 
     def _update_page_label(self):
         n = self.page_count
@@ -659,6 +759,8 @@ class DocTab(BaseTab):
         if hit and hit[0] == pid:
             return hit[1]
         words = self.backend.words(page)
+        if self._rot(page):
+            words = [(*self._disp_rect(page, w), *w[4:]) for w in words]
         self._wcache[page] = (pid, words)
         if len(self._wcache) > 64:
             self._wcache.pop(next(iter(self._wcache)))
@@ -675,7 +777,7 @@ class DocTab(BaseTab):
                 t = a.type[1]
                 if t in ("Popup", "Link"):
                     continue
-                out.append((a.xref, tuple(a.rect), t))
+                out.append((a.xref, self._disp_rect(page, a.rect), t))
         except Exception:
             pass
         self._acache[page] = (pid, out)
@@ -691,7 +793,7 @@ class DocTab(BaseTab):
         out = []
         try:
             for w in self.doc[page].widgets():
-                out.append((w.xref, tuple(w.rect)))
+                out.append((w.xref, self._disp_rect(page, w.rect)))
         except Exception:
             pass
         self._widget_cache[page] = (pid, out)
@@ -717,7 +819,7 @@ class DocTab(BaseTab):
         out = []
         try:
             for ln in self.doc[page].get_links():
-                d = {"from": tuple(ln["from"]), "kind": ln.get("kind"), "page": ln.get("page", -1),
+                d = {"from": self._disp_rect(page, ln["from"]), "kind": ln.get("kind"), "page": ln.get("page", -1),
                      "uri": ln.get("uri"), "file": ln.get("file")}
                 to = ln.get("to")
                 d["y"] = to.y if to is not None and hasattr(to, "y") else None
@@ -778,6 +880,7 @@ class DocTab(BaseTab):
         self._acache.clear()
         self._lcache.clear()
         self._widget_cache.clear()
+        self._rcache.clear()
         if old is not new:
             try:
                 old.close()
@@ -827,6 +930,7 @@ class DocTab(BaseTab):
             self._acache.clear()
             self._lcache.clear()
             self._widget_cache.clear()
+            self._rcache.clear()
             self.sidebar.thumbs.rebuild()
             self._reload_toc()
             self._hits.clear()
@@ -839,7 +943,7 @@ class DocTab(BaseTab):
                     self.src.touch_page(p)
         self.canvas.refresh()
         self.sidebar.thumbs.viewport().update()
-        self._annots_dirty = self._forms_dirty = True
+        self._annots_dirty = self._forms_dirty = self._attach_dirty = True
         self._list_timer.start()
         self.set_modified(True)
         self._sync_timer.start()
@@ -919,15 +1023,16 @@ class DocTab(BaseTab):
         if not self._ensure_editable():
             return False
         fitz = fz()
-        keep = fitz.PDF_ENCRYPT_KEEP
+        enc = self._encryption_kw()
+        keep = {"encryption": fitz.PDF_ENCRYPT_KEEP} if enc is None else enc
         same = bool(self.path) and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(self.path))
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            if same and self._doc_from_file and self.doc.can_save_incrementally():
-                self.doc.save(path, incremental=True, encryption=keep)
+            if same and enc is None and self._doc_from_file and self.doc.can_save_incrementally():
+                self.doc.save(path, incremental=True, encryption=fitz.PDF_ENCRYPT_KEEP)
             elif same:
                 tmp = path + ".alh-tmp"
-                self.doc.save(tmp, garbage=3, deflate=True, encryption=keep)
+                self.doc.save(tmp, garbage=3, deflate=True, **keep)
                 self.doc.close()
                 try:
                     try:
@@ -936,14 +1041,17 @@ class DocTab(BaseTab):
                         self.service.restart_pool()  # workers may hold the old file open
                         os.replace(tmp, path)
                 except Exception:
+                    self._security_saved()
                     self.backend.doc = fitz.open(tmp)  # keep working from the written copy
                     if self.backend.doc.needs_pass and self.password:
                         self.backend.doc.authenticate(self.password)
                     self.backend.drop_cache()
                     raise
+                self._security_saved()
                 self._reopen(path)
             else:
-                self.doc.save(path, garbage=3, deflate=True, encryption=keep)
+                self.doc.save(path, garbage=3, deflate=True, **keep)
+                self._security_saved()
                 self._reopen(path)
             self.src.mark_synced(path)
         except Exception as e:
@@ -962,14 +1070,15 @@ class DocTab(BaseTab):
     def _reopen(self, path: str) -> None:
         fitz = fz()
         new = fitz.open(path)
-        if new.needs_pass and self.password:
-            new.authenticate(self.password)
+        if self.password and (new.needs_pass or new.is_encrypted or (new.metadata or {}).get("encryption")):
+            new.authenticate(self.password)   # the owner password also lifts the restrictions
         old = self.backend.doc
         self.backend.doc = new
         self.backend.drop_cache()
         self._acache.clear()
         self._lcache.clear()
         self._widget_cache.clear()
+        self._rcache.clear()
         try:
             if not old.is_closed:
                 old.close()
@@ -996,12 +1105,28 @@ class DocTab(BaseTab):
         annot.update()
 
     def _on_shape(self, tool: str, page: int, geom) -> None:
+        """geom arrives in display space (the page as shown)."""
         fitz = fz()
         if tool == "area":
             self._area_menu(page, geom)
             return
+        if tool == "callout":
+            self._add_callout(page, *geom)
+            return self._tool_done(tool)
+        if tool == "distance":
+            self._add_distance(page, *geom)
+            return
+        if tool == "crop":
+            self._crop_from_rect(page, geom)
+            return self._tool_done(tool)
+        if tool == "link":
+            self._add_link(page, geom)
+            return self._tool_done(tool)
+        if tool == "stamp":
+            self._place_stamp(page, geom)
+            return self._tool_done(tool)
         if tool in ("line", "arrow"):
-            p1, p2 = geom
+            p1, p2 = (self._unrot_pt(page, *pt) for pt in geom)
 
             def fn(d):
                 a = d[page].add_line_annot(p1, p2)
@@ -1016,12 +1141,17 @@ class DocTab(BaseTab):
                     self._style(a, tool)
             self._edit(fn, [page])
             return
-        R = fitz.Rect(*geom)
-        if tool in ("rect", "ellipse"):
+        D = fitz.Rect(*geom)
+        R = self._unrot_rect(page, D)
+        rot = self._page_rot(page)
+        if tool in ("rect", "ellipse", "cloudrect"):
             def fn(d):
                 pg = d[page]
-                a = pg.add_rect_annot(R) if tool == "rect" else pg.add_circle_annot(R)
+                a = pg.add_circle_annot(R) if tool == "ellipse" else pg.add_rect_annot(R)
                 self._style(a, tool, fill=True)
+                if tool == "cloudrect":
+                    a.set_border(width=self._width, clouds=1)
+                    a.update()
             self._edit(fn, [page])
         elif tool == "textbox":
             dlg = TextInputDialog("Text box", "", float(settings.get("annot/font_size", 12) or 12),
@@ -1032,16 +1162,17 @@ class DocTab(BaseTab):
             if not text.strip():
                 return self._tool_done(tool)
             settings.set("annot/font_size", size)
-            width = max(R.width, 40)
+            width = max(D.width, 40)
             cpl = max(1, int(width / (size * 0.5)))
             lines = sum(max(1, math.ceil(len(t) / cpl)) for t in text.split("\n"))
-            R.y1 = max(R.y1, R.y0 + lines * size * 1.35 + 8)
+            D.y1 = max(D.y1, D.y0 + lines * size * 1.35 + 8)
+            R = self._unrot_rect(page, D)
 
             def fn(d):
                 a = d[page].add_freetext_annot(R, text, fontsize=size, text_color=rgb(color),
                                                fill_color=rgb(self._fill) if self._fill else None,
                                                fontname="Helvetica-Bold" if bold else "Helvetica",
-                                               align=2 if is_rtl(text) else 0)
+                                               align=2 if is_rtl(text) else 0, rotate=rot)
                 a.set_info(title=self.author)
                 a.update()
             self._edit(fn, [page])
@@ -1049,11 +1180,11 @@ class DocTab(BaseTab):
             path, _ = QFileDialog.getOpenFileName(self, "Insert picture", "",
                                                   "Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp)")
             if path:
-                self._edit(lambda d: d[page].insert_image(R, filename=path, keep_proportion=True), [page])
+                self._edit(lambda d: d[page].insert_image(R, filename=path, keep_proportion=True, rotate=rot), [page])
         elif tool == "signature":
             png = self._signature_png()
             if png:
-                self._edit(lambda d: d[page].insert_image(R, stream=png, keep_proportion=True), [page])
+                self._edit(lambda d: d[page].insert_image(R, stream=png, keep_proportion=True, rotate=rot), [page])
         elif tool == "whiteout":
             self._edit(lambda d: d[page].draw_rect(R, color=None, fill=(1, 1, 1), width=0, overlay=True), [page])
         elif tool == "redact":
@@ -1068,13 +1199,13 @@ class DocTab(BaseTab):
         self._tool_done(tool)
 
     def _on_ink(self, page: int, strokes) -> None:
+        strokes = [[self._unrot_pt(page, *pt) for pt in stroke] for stroke in strokes]
         self._edit(lambda d: self._style(d[page].add_ink_annot(strokes), "ink"), [page])
 
     def _on_markup(self, tool: str, page: int, rects) -> None:
         if not rects:
             return
-        fitz = fz()
-        quads = [fitz.Rect(r) for r in rects]
+        quads = [self._unrot_rect(page, r) for r in rects]
 
         def fn(d):
             pg = d[page]
@@ -1089,8 +1220,10 @@ class DocTab(BaseTab):
             if dlg.exec():
                 text = dlg.values()[0]
                 if text.strip():
+                    pt = self._unrot_pt(page, x, y)
+
                     def fn(d):
-                        a = d[page].add_text_annot((x, y), text, icon="Comment")
+                        a = d[page].add_text_annot(pt, text, icon="Comment")
                         a.set_colors(stroke=rgb(self._tool_color("note")))
                         a.set_info(title=self.author)
                         a.update()
@@ -1099,6 +1232,8 @@ class DocTab(BaseTab):
             self._add_text_at(page, x, y)
         elif tool == "edittext":
             self._edit_text_at(page, x, y)
+        elif tool == "attach":
+            self._attach_file_annot(page, x, y)
         elif tool == "eraser":
             hit = self._annot_hit(page, x, y, include_markup=True)
             if hit:
@@ -1120,12 +1255,15 @@ class DocTab(BaseTab):
         fitz = fz()
         W, H = self.src.sizes[page]
 
+        rect = self._unrot_rect(page, fitz.Rect(x, y - size * 0.25, max(x + 40, W - 24), H - 8))
+        rot = self._page_rot(page)
+
         def fn(d):
-            rect = fitz.Rect(x, y - size * 0.25, max(x + 40, W - 24), H - 8)
-            insert_text_box(d[page], rect, text, size, color, bold, shrink=False)
+            insert_text_box(d[page], rect, text, size, color, bold, shrink=False, rotate=rot)
         self._edit(fn, [page])
 
     def _text_block_at(self, page, x, y):
+        """The text block at (x, y) in unrotated page space."""
         fitz = fz()
         d = self.doc[page].get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
         best, best_area = None, None
@@ -1141,11 +1279,9 @@ class DocTab(BaseTab):
 
     def _edit_text_at(self, page, x, y) -> None:
         from ..core.pdf_translate import _block_style, _block_text
-        block = self._text_block_at(page, x, y)
-        if block is None:
-            r = QMessageBox.question(self, "Edit text", "There is no text here. Add new text at this position?")
-            if r == QMessageBox.StandardButton.Yes:
-                self._add_text_at(page, x, y)
+        block = self._text_block_at(page, *self._unrot_pt(page, x, y))
+        if block is None or self._block_hidden(block):
+            self._edit_scanned_text(page, x, y, block)   # text inside a picture or behind a scan
             return
         old_text = _block_text(block)
         size, color, bold = _block_style(block)
@@ -1157,18 +1293,24 @@ class DocTab(BaseTab):
                     break
             if fontname:
                 break
-        dlg = TextInputDialog("Edit text", old_text, round(size, 1), color, True, self, bold)
+        family = font_family(fontname)
+        dlg = TextInputDialog("Edit text", old_text, round(size, 1), color, True, self, bold, family=family)
         if not dlg.exec():
             return
         text, new_size, new_color, new_bold = dlg.values()
-        if text == old_text and new_size == round(size, 1) and new_color == color and new_bold == bold:
+        new_family = dlg.family(family)
+        if (text == old_text and new_size == round(size, 1) and new_color == color and new_bold == bold
+                and new_family == family):
             return
+        family = new_family
         fitz = fz()
         bbox = fitz.Rect(block["bbox"])
-        family = font_family(fontname)
+        disp = fitz.Rect(self._disp_rect(page, bbox))
+        W_, H_ = self.src.sizes[page]
 
         def fn(d):
             pg = d[page]
+            rot = pg.rotation
             pg.add_redact_annot(bbox + (0.3, 0.3, -0.3, -0.3), fill=False)
             kw = {}
             if hasattr(fitz, "PDF_REDACT_IMAGE_NONE"):
@@ -1177,17 +1319,19 @@ class DocTab(BaseTab):
                 kw["graphics"] = fitz.PDF_REDACT_LINE_ART_NONE
             pg.apply_redactions(**kw)
             if text.strip():
-                H = pg.rect.height
-                target = fitz.Rect(bbox.x0, bbox.y0, max(bbox.x1, bbox.x0 + 20), bbox.y1)
-                spare, _scale = insert_text_box(pg, target, text, new_size, new_color, new_bold, family, shrink=False)
+                target = fitz.Rect(disp.x0, disp.y0, max(disp.x1, disp.x0 + 20), disp.y1)
+                spare, _scale = insert_text_box(pg, self._unrot_rect(page, target), text, new_size, new_color,
+                                                new_bold, family, shrink=False, rotate=rot)
                 if spare < 0:  # longer text: allow growing downwards, then shrink if still needed
-                    pg_target = fitz.Rect(target.x0, target.y0, target.x1, min(H - 8, target.y1 + (target.height + 20) * 2))
-                    insert_text_box(pg, pg_target, text, new_size, new_color, new_bold, family, shrink=True)
+                    grow = fitz.Rect(target.x0, target.y0, target.x1, min(H_ - 8, target.y1 + (target.height + 20) * 2))
+                    insert_text_box(pg, self._unrot_rect(page, grow), text, new_size, new_color, new_bold, family,
+                                    shrink=True, rotate=rot)
         self._edit(fn, [page])
 
     def _annot_info(self, page, xref) -> dict | None:
         try:
-            a = self.doc[page].load_annot(xref)
+            pg = self.doc[page]   # the page must outlive the annotation object
+            a = pg.load_annot(xref)
         except Exception:
             return None
         if a is None:
@@ -1224,23 +1368,48 @@ class DocTab(BaseTab):
         if any(w[0] == xref for w in self._widgets_on(page)):
             return
         fitz = fz()
+        dx, dy = self._unrot_vec(page, dx, dy)
+
+        def shift(pg, a):
+            t = a.type[1]
+            if t in MARKUP_TYPES:
+                return a.xref, tuple(a.rect)
+            if t in VERTEX_TYPES:
+                return self._recreate_shifted(pg, a, dx, dy)
+            if t == "FreeText":
+                try:
+                    cl = pg.parent.xref_get_key(a.xref, "CL")
+                    if cl[0] == "array":
+                        nums = [float(v) for v in cl[1].strip("[]").split()]
+                        # the callout line is stored in PDF space, where y grows upwards
+                        moved = [v + (dx if i % 2 == 0 else -dy) for i, v in enumerate(nums)]
+                        pg.parent.xref_set_key(a.xref, "CL", "[" + " ".join(f"{v:g}" for v in moved) + "]")
+                except Exception:
+                    pass
+            r = a.rect
+            a.set_rect(fitz.Rect(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy))
+            if t in ("FreeText", "Square", "Circle", "Stamp"):
+                a.update()
+            return a.xref, tuple(a.rect)
 
         def fn(d):
             pg = d[page]
-            a = pg.load_annot(xref)
-            t = a.type[1]
-            if t in MARKUP_TYPES:
-                return xref, tuple(a.rect)
-            if t in VERTEX_TYPES:
-                return self._recreate_shifted(pg, a, dx, dy)
-            r = a.rect
-            a.set_rect(fitz.Rect(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy))
-            if t in ("FreeText", "Square", "Circle"):
-                a.update()
-            return a.xref, tuple(a.rect)
+            children = self._group_children(d, pg, xref)
+            moved_children = []
+            for cx in children:   # detach first: deleting the parent (vertex shapes) would take them along
+                d.xref_set_key(cx, "IRT", "null")
+            res = shift(pg, pg.load_annot(xref))
+            for cx in children:
+                c = pg.load_annot(cx)
+                nx, _r = shift(pg, c)
+                d.xref_set_key(nx, "IRT", f"{res[0]} 0 R")
+                moved_children.append(nx)
+            if moved_children:
+                self._raise_annots(d, pg, moved_children)   # labels stay above a re-created shape
+            return res
         res = self._edit(fn, [page])
         if res:
-            self.canvas.selected_annot = (page, res[0], res[1])
+            self.canvas.selected_annot = (page, res[0], self._disp_rect(page, res[1]))
             self.canvas.viewport().update()
 
     @staticmethod
@@ -1282,6 +1451,8 @@ class DocTab(BaseTab):
     def _on_annot_activated(self, page, xref) -> None:
         if any(w[0] == xref for w in self._widgets_on(page)):
             return
+        if self._file_annot_activated(page, xref):
+            return
         info = self._annot_info(page, xref)
         if not info:
             return
@@ -1291,7 +1462,8 @@ class DocTab(BaseTab):
                 text = dlg.values()[0]
 
                 def fn(d):
-                    an = d[page].load_annot(xref)
+                    pg = d[page]
+                    an = pg.load_annot(xref)
                     an.set_info(content=text)
                     an.update()
                 self._edit(fn, [page])
@@ -1302,7 +1474,8 @@ class DocTab(BaseTab):
         v = dlg.values()
 
         def fn(d):
-            an = d[page].load_annot(xref)
+            pg = d[page]
+            an = pg.load_annot(xref)
             try:
                 an.set_colors(stroke=rgb(v["stroke"]), fill=rgb(v["fill"]))
             except Exception:
@@ -1319,6 +1492,8 @@ class DocTab(BaseTab):
     def _delete_annot(self, page, xref) -> None:
         def fn(d):
             pg = d[page]
+            for cx in self._group_children(d, pg, xref):
+                pg.delete_annot(pg.load_annot(cx))
             pg.delete_annot(pg.load_annot(xref))
         self._edit(fn, [page])
         if self.canvas.selected_annot and self.canvas.selected_annot[1] == xref:
@@ -1388,6 +1563,8 @@ class DocTab(BaseTab):
                 m.addAction(icons.icon("note"), "Add note here", lambda: self._on_click("note", page, x, y))
                 m.addAction(icons.icon("text"), "Add text here", lambda: self._add_text_at(page, x, y))
                 m.addAction(icons.icon("edittext"), "Edit text here", lambda: self._edit_text_at(page, x, y))
+                if not self._words(page):
+                    m.addAction(icons.icon("ocr"), "Recognize text (OCR)…", self.ocr_document)
             m.addSeparator()
             m.addAction(icons.icon("image"), "Copy page as image", lambda: self._copy_page_image(page))
             if self.editable:
@@ -1614,6 +1791,9 @@ class DocTab(BaseTab):
         elif cur is self.sidebar.forms and self._forms_dirty:
             self._forms_dirty = False
             self.sidebar.forms.set_fields(self._collect_fields())
+        elif cur is self.sidebar.attachments and self._attach_dirty:
+            self._attach_dirty = False
+            self._fill_attachments()
 
     def _fill_annots(self) -> None:
         items = []
@@ -1747,7 +1927,7 @@ class DocTab(BaseTab):
         if token != self._search_token:
             return
         for page, rects in hits:
-            self._hits[page] = [tuple(r) for r in rects]
+            self._hits[page] = [self._disp_rect(page, r) for r in rects]
         self._hit_order = [(p, i) for p in sorted(self._hits) for i in range(len(self._hits[p]))]
         if self._hit_cur is None and self._hit_order:
             cur = self.canvas.current_page
@@ -1839,11 +2019,12 @@ class DocTab(BaseTab):
         lines = sum(max(1, math.ceil(len(t) / cpl)) for t in text.split("\n"))
         height = lines * size * 1.35 + 8
         top = y1 + 4 if y1 + 4 + height < H else max(4, y0 - 4 - height)
-        rect = fitz.Rect(x0, top, x0 + width, min(H - 4, top + height))
+        rect = self._unrot_rect(page, fitz.Rect(x0, top, x0 + width, min(H - 4, top + height)))
+        rot = self._page_rot(page)
 
         def fn(d):
             a = d[page].add_freetext_annot(rect, text, fontsize=size, text_color=(0, 0, 0),
-                                           fill_color=(1, 1, 0.85), align=2 if is_rtl(text) else 0)
+                                           fill_color=(1, 1, 0.85), align=2 if is_rtl(text) else 0, rotate=rot)
             a.set_border(width=0.5)
             a.set_info(title=self.author, subject="Translation")
             a.update()
@@ -1854,9 +2035,10 @@ class DocTab(BaseTab):
             return
         page, (x0, y0, x1, y1) = self._selection_anchor()
         W, _H = self.src.sizes[page]
+        pt = self._unrot_pt(page, min(x1 + 4, W - 24), y0)
 
         def fn(d):
-            a = d[page].add_text_annot((min(x1 + 4, W - 24), y0), text, icon="Comment")
+            a = d[page].add_text_annot(pt, text, icon="Comment")
             a.set_colors(stroke=rgb(self._tool_color("note")))
             a.set_info(title=self.author, subject="Translation")
             a.update()
@@ -2116,6 +2298,7 @@ class DocTab(BaseTab):
 
     def activated(self) -> None:
         self.canvas.setFocus()
+        QTimer.singleShot(300, self, lambda: self._scan_hint(self.canvas.current_page))
 
     def shutdown(self) -> None:
         self._sync_timer.stop()
