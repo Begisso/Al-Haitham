@@ -126,6 +126,12 @@ class SettingsDialog(QDialog):
         self.theme.addItem("Light", "light")
         self.theme.setCurrentIndex(max(0, self.theme.findData(settings.get("theme", "dark"))))
         f.addRow("Theme", self.theme)
+        self.open_zoom = QComboBox()
+        for code, name in (("page", "Whole page (fit page)"), ("width", "Page width (fit width)"),
+                           ("100", "Actual size (100%)")):
+            self.open_zoom.addItem(name, code)
+        self.open_zoom.setCurrentIndex(max(0, self.open_zoom.findData(settings.get("view/open_zoom", "page"))))
+        f.addRow("Open documents at", self.open_zoom)
         self.restore = QCheckBox("Reopen documents from the last session")
         self.restore.setChecked(settings.get_bool("restore_session", False))
         f.addRow("", self.restore)
@@ -201,6 +207,7 @@ class SettingsDialog(QDialog):
     def _save(self):
         settings.set("theme", self.theme.currentData())
         settings.set("restore_session", self.restore.isChecked())
+        settings.set("view/open_zoom", self.open_zoom.currentData())
         settings.set("annot/author", self.author.text().strip())
         settings.set("render/workers", self.workers.value())
         settings.set("render/cache_mb", self.cache.value())

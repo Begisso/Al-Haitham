@@ -12,6 +12,7 @@ Named after Ibn al-Haytham (Alhazen, c. 965–1040), author of the *Book of Opti
 **Viewer (PDF, DjVu, XPS, EPUB, CBZ, FB2, MOBI, images)**
 - Fast rendering in background worker processes, tiled for large pages, with an image cache.
 - Continuous and two-page layouts; fit width or page; rotate; night mode; a magnifier (loupe).
+- Documents open with the whole first page in view (Settings → General → Open documents at).
 - Back and forward through the places you jumped to (Alt+Left / Alt+Right or the mouse side buttons).
 - Thumbnails, outline, annotation list, search results, form fields and attachments in the sidebar.
 - Full-text search with highlighted hits, F3 / Shift+F3 to step through them.

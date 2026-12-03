@@ -285,6 +285,7 @@ class DocTab(PdfToolsMixin, BaseTab):
         self._results_timer.timeout.connect(self._fill_results)
         self._build_ui()
         self._build_ribbon()
+        self._apply_open_zoom()
         self.canvas.set_source(self.src)
         self.sidebar.thumbs.set_source(self.src, self.editable)
         self._reload_toc()
@@ -292,6 +293,18 @@ class DocTab(PdfToolsMixin, BaseTab):
         self._update_undo_actions()
         if modified:
             self.set_modified(True)
+
+    def _apply_open_zoom(self) -> None:
+        """How a newly opened document is shown: the whole first page by default."""
+        mode = settings.get("view/open_zoom", "page") or "page"
+        if mode in ("page", "width"):
+            self.canvas.fit = mode
+        else:
+            self.canvas.fit = None
+            try:
+                self.canvas.zoom = max(0.1, min(16.0, float(mode) / 100.0))
+            except ValueError:
+                self.canvas.fit = "page"
 
     # ---------------------------------------------------------- properties
     @property
