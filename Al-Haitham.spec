@@ -5,7 +5,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.abspath("."))
-from al_haitham import APP_NAME, VERSION  # noqa: E402
+from al_haitham import APP_NAME, COPYRIGHT, VERSION  # noqa: E402
 
 from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,  # noqa: E402
                                                  VarFileInfo, VarStruct, VSVersionInfo)
@@ -19,6 +19,7 @@ version_info = VSVersionInfo(
             StringStruct("FileDescription", f"{APP_NAME} - PDF and DjVu viewer and editor"),
             StringStruct("FileVersion", VERSION),
             StringStruct("InternalName", APP_NAME),
+            StringStruct("LegalCopyright", f"{COPYRIGHT}. Licensed under AGPL-3.0."),
             StringStruct("OriginalFilename", f"{APP_NAME}.exe"),
             StringStruct("ProductName", APP_NAME),
             StringStruct("ProductVersion", VERSION),

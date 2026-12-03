@@ -6,6 +6,8 @@ APP_NAME = "Al-Haitham"
 APP_ID = "AlHaitham"
 VERSION = "1.0.0"
 ORG = "Al-Haitham"
+COPYRIGHT = "Copyright (C) 2026 Begisso"
+SOURCE_URL = "https://github.com/Begisso/Al-Haitham"
 
 # PyMuPDF auto-imports the optional ONNX-based "pymupdf.layout" analyser when it
 # is installed. It is slow to start and very large, so the app always uses the

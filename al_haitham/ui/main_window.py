@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDialog
                                QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, VERSION, paths, settings
+from .. import APP_NAME, COPYRIGHT, SOURCE_URL, VERSION, paths, settings
 from ..core.backends import DJVU_EXT, IMAGE_EXT, PDF_EXT
 from ..core.jobs import run_with_progress
 from . import icons, theme
@@ -622,6 +622,9 @@ class MainWindow(QMainWindow):
 <p>Portable PDF and DjVu viewer and editor with Word, Excel and Visio tools, conversion to
 DOCX, XLSX and VSDX, and an online AI translator.</p>
 <p>Named after Ibn al-Haytham (Alhazen, c. 965–1040), author of the <i>Book of Optics</i>.</p>
+<p>{COPYRIGHT}<br>Free software under the
+<a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License v3.0</a>.
+It comes with ABSOLUTELY NO WARRANTY.<br>Source code: <a href="{SOURCE_URL}">{SOURCE_URL}</a></p>
 <p style="color:gray">Built with Qt (LGPL), PyMuPDF / MuPDF (AGPL), DjVuLibre (GPL), python-docx and openpyxl (MIT).</p>
 <p style="color:gray">Settings: {settings.store().fileName()}</p>""")
 

@@ -92,6 +92,11 @@ vendor/djvulibre/       DjVuLibre runtime (Windows DLLs)
 - Spreadsheet freeze panes are kept when saving but are not shown frozen in the editor.
 - VSDX import covers shapes, text, connectors, images and multiple pages; advanced Visio features (layers, data graphics, themes) are not edited.
 
+## License
+
+Al-Haitham is free software: you can redistribute it and/or modify it under the terms of the
+[GNU Affero General Public License v3.0](LICENSE). It is distributed WITHOUT ANY WARRANTY.
+
 ## Third-party software
 
-Al-Haitham is built on [Qt for Python](https://www.qt.io/qt-for-python) (LGPL-3.0), [PyMuPDF](https://pymupdf.io) / MuPDF (AGPL-3.0, or a commercial licence from Artifex), [DjVuLibre](https://djvu.sourceforge.net) (GPL-2.0), [python-docx](https://github.com/python-openxml/python-docx) (MIT), [openpyxl](https://openpyxl.readthedocs.io) (MIT), the [Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python) (MIT) and [truststore](https://github.com/sethmlarson/truststore) (MIT). Distributing builds of this app has to meet the terms of these licences, in particular the AGPL and GPL.
+Al-Haitham is built on [Qt for Python](https://www.qt.io/qt-for-python) (LGPL-3.0), [PyMuPDF](https://pymupdf.io) / MuPDF (AGPL-3.0, or a commercial licence from Artifex), [DjVuLibre](https://djvu.sourceforge.net) (GPL-2.0), [python-docx](https://github.com/python-openxml/python-docx) (MIT), [openpyxl](https://openpyxl.readthedocs.io) (MIT), the [Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python) (MIT) and [truststore](https://github.com/sethmlarson/truststore) (MIT). Their licences are compatible with Al-Haitham's AGPL-3.0; anyone redistributing builds must keep to them too.
