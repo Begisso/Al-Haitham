@@ -1,0 +1,22 @@
+# build output
+build/
+dist/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# local settings and logs written by the app
+*.ini
+*.log
+
+# the original, uncleaned logo (assets/ holds the processed icon)
+/Al-Haitham icon.png
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
